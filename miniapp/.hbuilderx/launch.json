@@ -1,0 +1,13 @@
+{
+  "version" : "1.0",
+  "config" : {
+    "settings" : {
+      "es6Transpiler" : {
+        "enable" : true
+      },
+      "scssTranspiler" : {
+        "enable" : true
+      }
+    }
+  }
+}
