@@ -1,62 +1,37 @@
 <template>
   <div class="login-container">
-    <!-- 动态背景 -->
     <div class="bg-layer">
-      <div
-        v-for="tile in activeTiles"
-        :key="tile.id"
-        class="bg-tile"
-        :class="{ 'tile-in': tile.phase === 'in', 'tile-out': tile.phase === 'out' }"
-        :style="getTileStyle(tile)"
-      ></div>
+      <div class="grid-container">
+        <div v-for="tile in gridTiles" :key="tile.id" class="grid-tile">
+          <div 
+            class="tile-inner" 
+            :class="{ flipping: tile.flipping, visible: tile.visible, noTransition: tile.noTransition }"
+          >
+            <div class="tile-front" :style="{ backgroundImage: 'url(' + tile.currentImage + ')' }"></div>
+            <div class="tile-back" :style="{ backgroundImage: 'url(' + tile.nextImage + ')' }"></div>
+          </div>
+        </div>
+      </div>
     </div>
-
     <div class="login-card">
       <h2 class="login-title">GGOKE</h2>
-      
       <form @submit.prevent="handleLogin" class="login-form">
         <div class="form-item">
           <label>用户名</label>
-          <input 
-            v-model="form.username" 
-            type="text" 
-            placeholder="请输入用户名"
-            required
-          />
+          <input v-model="form.username" type="text" placeholder="请输入用户名" required />
         </div>
-        
         <div class="form-item">
           <label>密码</label>
-          <input 
-            v-model="form.password" 
-            type="password" 
-            placeholder="请输入密码"
-            required
-          />
+          <input v-model="form.password" type="password" placeholder="请输入密码" required />
         </div>
-        
         <div class="form-item captcha-item">
           <label>验证码</label>
           <div class="captcha-row">
-            <input 
-              v-model="form.captcha_code" 
-              type="text" 
-              placeholder="请输入验证码"
-              maxlength="4"
-              required
-            />
-            <img 
-              :src="captchaImage" 
-              alt="验证码" 
-              class="captcha-img"
-              @click="refreshCaptcha"
-              title="点击刷新"
-            />
+            <input v-model="form.captcha_code" type="text" placeholder="请输入验证码" maxlength="4" required />
+            <img :src="captchaImage" alt="验证码" class="captcha-img" @click="refreshCaptcha" title="点击刷新" />
           </div>
         </div>
-        
         <div v-if="errorMsg" class="error-msg">{{ errorMsg }}</div>
-        
         <button type="submit" class="login-btn" :disabled="loading">
           {{ loading ? '登录中...' : '登 录' }}
         </button>
@@ -70,84 +45,173 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { getCaptcha, login } from '../api/auth'
 
-// 背景图片列表 - 从后端API动态获取，新增照片无需改代码
 const bgImages = ref([])
+const compressedImages = ref([])
 
 async function loadBgImages() {
   try {
     const res = await fetch('/api/bg-images')
     const data = await res.json()
     if (data.code === 0) {
-      bgImages.value = data.data.map(name => `/api/bg-images/${name}`)
+      bgImages.value = data.data.map(name => '/api/bg-images/' + name)
+      await compressAllImages()
     }
   } catch (e) {
     console.error('加载背景图片列表失败', e)
   }
 }
 
-const activeTiles = ref([])
-let tileIdCounter = 0
-let timers = []
+async function compressAllImages() {
+  const promises = bgImages.value.map(url => compressImage(url))
+  compressedImages.value = await Promise.all(promises)
+}
 
-// 随机整数 [min, max]
+async function compressImage(url) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      const maxWidth = 400
+      const maxHeight = 300
+      
+      let width = img.width
+      let height = img.height
+      
+      if (width > maxWidth) {
+        height = (maxWidth / width) * height
+        width = maxWidth
+      }
+      if (height > maxHeight) {
+        width = (maxHeight / height) * width
+        height = maxHeight
+      }
+      
+      canvas.width = width
+      canvas.height = height
+      ctx.drawImage(img, 0, 0, width, height)
+      
+      resolve(canvas.toDataURL('image/jpeg', 0.7))
+    }
+    img.onerror = () => {
+      resolve(url)
+    }
+    img.src = url
+  })
+}
+
 function randInt(min, max) {
   return Math.floor(Math.random() * (max - min + 1)) + min
 }
 
-// 创建一个独立方块，完全随机
-function spawnTile() {
-  const id = ++tileIdCounter
-  const size = randInt(80, 200)
-  const x = randInt(0, Math.max(0, window.innerWidth - size))
-  const y = randInt(0, Math.max(0, window.innerHeight - size))
-  const imageIndex = randInt(0, Math.max(0, bgImages.value.length - 1))
-
-  const tile = {
-    id,
-    x,
-    y,
-    size,
-    imageIndex,
-    phase: 'in'
+function shuffleArray(array) {
+  const arr = [...array]
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const temp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = temp
   }
-
-  activeTiles.value.push(tile)
-
-  // 每个方块独立随机停留 3-6 秒后淡出
-  const duration = randInt(3000, 6000)
-  const fadeOutTimer = setTimeout(() => {
-    tile.phase = 'out'
-    const removeTimer = setTimeout(() => {
-      activeTiles.value = activeTiles.value.filter(t => t.id !== id)
-    }, 3000)
-    timers.push(removeTimer)
-  }, duration)
-
-  timers.push(fadeOutTimer)
+  return arr
 }
 
-// 持续随机生成方块，每次间隔 300-1200ms
-function scheduleNextTile() {
-  const delay = randInt(300, 1200)
-  const timer = setTimeout(() => {
-    if (bgImages.value.length > 0) {
-      spawnTile()
+const GRID_COLS = 6
+const GRID_ROWS = 4
+const TOTAL_TILES = GRID_COLS * GRID_ROWS
+const REVEAL_INTERVAL = 500
+const FLIP_COUNT = 3
+
+const gridTiles = ref([])
+let timers = []
+
+function getImages() {
+  return compressedImages.value.length > 0 ? compressedImages.value : bgImages.value
+}
+
+function initGrid() {
+  if (bgImages.value.length === 0) return
+  
+  const shuffledImages = shuffleArray(getImages())
+  let imageIdx = 0
+  
+  gridTiles.value = []
+  for (let row = 0; row < GRID_ROWS; row++) {
+    for (let col = 0; col < GRID_COLS; col++) {
+      const currentImage = shuffledImages[imageIdx % shuffledImages.length]
+      gridTiles.value.push({
+        id: row + '-' + col,
+        row,
+        col,
+        currentImage,
+        nextImage: currentImage,
+        flipping: false,
+        flipped: false,
+        visible: false
+      })
+      imageIdx++
     }
-    scheduleNextTile()
+  }
+  
+  startRevealAnimation()
+}
+
+function startRevealAnimation() {
+  let revealedCount = 0
+  
+  const revealTimer = setInterval(() => {
+    if (revealedCount < TOTAL_TILES) {
+      gridTiles.value[revealedCount].visible = true
+      revealedCount++
+    } else {
+      clearInterval(revealTimer)
+      startRandomFlips()
+    }
+  }, REVEAL_INTERVAL)
+  
+  timers.push(revealTimer)
+}
+
+function startRandomFlips() {
+  scheduleNextFlipRound()
+}
+
+function scheduleNextFlipRound() {
+  const delay = randInt(5000, 10000)
+  
+  const timer = setTimeout(() => {
+    flipRandomTiles()
+    scheduleNextFlipRound()
   }, delay)
+  
   timers.push(timer)
 }
 
-function getTileStyle(tile) {
-  return {
-    left: `${tile.x}px`,
-    top: `${tile.y}px`,
-    width: `${tile.size}px`,
-    height: `${tile.size}px`,
-    backgroundImage: `url(${bgImages.value[tile.imageIndex]})`,
-    backgroundSize: 'cover',
-    backgroundPosition: 'center'
-  }
+function flipRandomTiles() {
+  const visibleTiles = gridTiles.value.filter(tile => tile.visible && !tile.flipping)
+  if (visibleTiles.length === 0) return
+  
+  const tilesToFlip = shuffleArray(visibleTiles).slice(0, FLIP_COUNT)
+  
+  tilesToFlip.forEach(tile => {
+    const availableImages = getImages().filter(img => img !== tile.currentImage)
+    if (availableImages.length > 0) {
+      tile.nextImage = availableImages[randInt(0, availableImages.length - 1)]
+    }
+    
+    tile.flipping = true
+    
+    setTimeout(() => {
+      tile.currentImage = tile.nextImage
+      tile.nextImage = tile.currentImage
+      tile.noTransition = true
+      tile.flipping = false
+      
+      setTimeout(() => {
+        tile.noTransition = false
+      }, 50)
+    }, 600)
+  })
 }
 
 const router = useRouter()
@@ -180,7 +244,6 @@ async function refreshCaptcha() {
 async function handleLogin() {
   errorMsg.value = ''
   loading.value = true
-  
   try {
     const res = await login(form.value)
     if (res.code === 0) {
@@ -203,9 +266,10 @@ async function handleLogin() {
 onMounted(async () => {
   refreshCaptcha()
   await loadBgImages()
-
-  // 持续随机生成方块，不再成批出现
-  scheduleNextTile()
+  if (compressedImages.value.length === 0 && bgImages.value.length > 0) {
+    compressedImages.value = [...bgImages.value]
+  }
+  initGrid()
 })
 
 onUnmounted(() => {
@@ -235,42 +299,58 @@ onUnmounted(() => {
   z-index: 1;
 }
 
-.bg-tile {
-  position: absolute;
-  border-radius: 10px;
+.grid-container {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+  gap: 4px;
+  padding: 4px;
+}
+
+.grid-tile {
+  perspective: 1000px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.tile-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.6s cubic-bezier(0.4, 0.0, 0.2, 1), opacity 0.5s ease-out;
+  transform-style: preserve-3d;
   opacity: 0;
+  transform: scale(0.8) rotateY(0deg);
+}
+
+.tile-inner.visible {
+  opacity: 1;
+  transform: scale(1) rotateY(0deg);
+}
+
+.tile-inner.flipping {
+  transition: transform 0.6s cubic-bezier(0.4, 0.0, 0.2, 1);
+  transform: rotateY(180deg);
+}
+
+.tile-inner.noTransition {
+  transition: none !important;
+}
+
+.tile-front,
+.tile-back {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
   background-size: cover;
   background-position: center;
 }
 
-.bg-tile.tile-in {
-  animation: tileFadeIn 1.2s ease forwards;
-}
-
-.bg-tile.tile-out {
-  animation: tileFadeOut 3s ease forwards;
-}
-
-@keyframes tileFadeIn {
-  0% {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  100% {
-    opacity: 0.55;
-    transform: scale(1);
-  }
-}
-
-@keyframes tileFadeOut {
-  0% {
-    opacity: 0.55;
-    transform: scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.05);
-  }
+.tile-back {
+  transform: rotateY(180deg);
 }
 
 .login-card {
